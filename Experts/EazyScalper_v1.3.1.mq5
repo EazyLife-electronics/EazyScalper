@@ -1209,9 +1209,12 @@ void CheckEntry()
       return;
    }
 
+   string orderTrace = StringFormat("Order ticket %I64u; entry deal %I64u.",
+                                    trade.ResultOrder(), trade.ResultDeal());
    Diagnostic("ENTRY_ACCEPTED", side, price, s.atr, rawLot, lot,
               minLot, step, targetRisk, oneLotRisk, realRisk,
-              hardRiskMoney, spread, "Trade request accepted by trade server.");
+              hardRiskMoney, spread,
+              "Trade request accepted by trade server. " + orderTrace);
 
    string sizing;
    if(InpUseFixedLot)
@@ -1224,7 +1227,7 @@ void CheckEntry()
    string levels = StringFormat("SL %s = %.1f x ATR away, TP %s = %.1f x ATR away. After %.1f ATR profit the stop moves to breakeven and then trails behind the recent swing.",
                                 DoubleToString(sl, _Digits), InpSLATR,
                                 DoubleToString(tp, _Digits), InpTPATR, InpBEATR);
-   string full = s.why + " " + sizing + " " + levels;
+   string full = s.why + " " + sizing + " " + levels + " " + orderTrace;
    lastDecision = side + " at " + DoubleToString(price, _Digits) + ": " + s.why;
    Print("=== ENTRY === ", full);
    Journal("ENTRY", side, price, lot, sl, tp, 0.0, full);
@@ -1482,7 +1485,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       why = "Closed manually or by another source.";
    }
 
-   string text = StringFormat("%s result %.2f. %s", side, profit, why);
+   string text = StringFormat("Deal %I64u | position %I64u | reason %d | %s result %.2f. %s",
+                              deal, pid, reason, side, profit, why);
    lastDecision = side + " closed at " + DoubleToString(price, _Digits) + " (" + DoubleToString(profit, 2) + "): " + why;
 
    if(InpJournal)
