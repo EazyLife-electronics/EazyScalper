@@ -1,0 +1,31 @@
+name: Extract EURUSD Diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/extract-diagnostics.yml"
+      - "Reports/EazyScalper_Diagnostics_EURUSD.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out diagnostics branch
+        uses: actions/checkout@v4
+      - name: Extract diagnostics archive
+        run: |
+          mkdir -p extracted-diagnostics
+          unzip -o "Reports/EazyScalper_Diagnostics_EURUSD.zip" -d extracted-diagnostics
+          echo "Extracted files:"
+          find extracted-diagnostics -type f -printf '%p (%s bytes)\n' | sort
+      - name: Upload extracted diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: EazyScalper-Diagnostics-EURUSD-Extracted
+          path: extracted-diagnostics/
+          if-no-files-found: error
+          retention-days: 7
