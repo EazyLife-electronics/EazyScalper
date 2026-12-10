@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|                                              EazyScalper_v1.2.mq5 |
+//|                                              EazyScalper_v1.3.mq5 |
 //|  Trend-pullback scalper with LEARNING MODE:                       |
 //|   - live checklist of every condition (what the bot sees)         |
 //|   - plain-English reason for every entry and exit                 |
