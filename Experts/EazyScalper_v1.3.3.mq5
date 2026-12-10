@@ -950,7 +950,7 @@ int OpenRotatingLog(string prefix, datetime eventTime, string header, string &fi
       }
 
       if(bytes == 0)
-         FileWrite(h, header);
+         FileWriteString(h, header + "\r\n");
 
       FileSeek(h, 0, SEEK_END);
       return h;
