@@ -126,6 +126,11 @@ int hBB        = INVALID_HANDLE;
 
 datetime lastBarTime = 0;
 
+//--- run-scoped logging (each tester/live initialization gets its own files)
+string g_runId = "";
+string g_journalFile = "";
+string g_diagnosticFile = "";
+
 //--- news cache
 datetime newsLastCheck   = 0;
 bool     newsBlockCache  = false;
@@ -219,6 +224,8 @@ int OnInit()
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpDeviationPts);
    trade.SetTypeFillingBySymbol(_Symbol);
+
+   InitRunLogs();
 
    if(InpShowIndicators && !InTesterNoVisual())
       AddChartIndicators();
@@ -897,21 +904,71 @@ string CleanText(string t)
 }
 
 //+------------------------------------------------------------------+
+string BuildRunId()
+{
+   string stamp = TimeToString(TimeLocal(), TIME_DATE | TIME_SECONDS);
+   StringReplace(stamp, ".", "-");
+   StringReplace(stamp, " ", "_");
+   StringReplace(stamp, ":", "-");
+   string mode = MQLInfoInteger(MQL_TESTER) ? "TESTER" : "LIVE";
+   return mode + "_" + stamp + "_" + IntegerToString((int)GetTickCount());
+}
+
+//+------------------------------------------------------------------+
+void InitRunLogs()
+{
+   g_runId = BuildRunId();
+   g_journalFile = "EazyScalper_Journal_" + _Symbol + "_" + g_runId + ".csv";
+   g_diagnosticFile = "EazyScalper_Diagnostics_" + _Symbol + "_" + g_runId + ".csv";
+
+   if(InpJournal)
+   {
+      int h = FileOpen(g_journalFile, FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON, ',');
+      if(h != INVALID_HANDLE)
+      {
+         FileWrite(h, "time", "run_id", "mode", "event", "side", "price", "lot", "sl", "tp", "profit", "note");
+         FileClose(h);
+      }
+      else PrintFormat("Journal initialization failed. Error=%d", GetLastError());
+   }
+
+   if(InpDiagnosticLog)
+   {
+      int h = FileOpen(g_diagnosticFile, FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON, ',');
+      if(h != INVALID_HANDLE)
+      {
+         FileWrite(h, "time", "run_id", "mode", "event", "side", "price", "atr",
+                   "raw_lot", "normalized_lot", "broker_min_lot", "volume_step",
+                   "target_risk", "one_lot_risk", "estimated_actual_risk",
+                   "hard_risk_cap", "spread_points", "detail");
+         FileClose(h);
+      }
+      else PrintFormat("Diagnostic initialization failed. Error=%d", GetLastError());
+   }
+
+   PrintFormat("EazyScalper run ID: %s | Journal: %s | Diagnostics: %s",
+               g_runId, InpJournal ? g_journalFile : "disabled",
+               InpDiagnosticLog ? g_diagnosticFile : "disabled");
+}
+
+//+------------------------------------------------------------------+
 void Journal(string eventName, string side, double price, double lot,
              double sl, double tp, double profit, string note)
 {
-   if(!InpJournal) return;
+   if(!InpJournal || g_journalFile == "") return;
 
-   string fname = "EazyScalper_Journal_" + _Symbol + ".csv";
-   int h = FileOpen(fname, FILE_READ | FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_SHARE_READ | FILE_COMMON, ',');
-   if(h == INVALID_HANDLE) return;
-
-   if(FileSize(h) == 0)
-      FileWrite(h, "time", "mode", "event", "side", "price", "lot", "sl", "tp", "profit", "note");
+   int h = FileOpen(g_journalFile, FILE_READ | FILE_WRITE | FILE_CSV | FILE_ANSI |
+                    FILE_SHARE_READ | FILE_COMMON, ',');
+   if(h == INVALID_HANDLE)
+   {
+      PrintFormat("Journal write failed. Error=%d", GetLastError());
+      return;
+   }
 
    FileSeek(h, 0, SEEK_END);
    FileWrite(h,
              TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS),
+             g_runId,
              MQLInfoInteger(MQL_TESTER) ? "TESTER" : "LIVE",
              eventName,
              side,
@@ -935,22 +992,18 @@ void Journal(string eventName, string side, double price, double lot,
                  double hardCap, long spread, string detail)
  {
     if(!InpDiagnosticLog) return;
-    string fname = "EazyScalper_Diagnostics_" + _Symbol + ".csv";
-    int h = FileOpen(fname, FILE_READ | FILE_WRITE | FILE_CSV | FILE_ANSI |
+    if(g_diagnosticFile == "") return;
+    int h = FileOpen(g_diagnosticFile, FILE_READ | FILE_WRITE | FILE_CSV | FILE_ANSI |
                      FILE_SHARE_READ | FILE_COMMON, ',');
     if(h == INVALID_HANDLE)
     {
        PrintFormat("Diagnostic log open failed. Error=%d", GetLastError());
        return;
     }
-    if(FileSize(h) == 0)
-       FileWrite(h, "time", "mode", "event", "side", "price", "atr",
-                 "raw_lot", "normalized_lot", "broker_min_lot", "volume_step",
-                 "target_risk", "one_lot_risk", "estimated_actual_risk",
-                 "hard_risk_cap", "spread_points", "detail");
     FileSeek(h, 0, SEEK_END);
     FileWrite(h,
               TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS),
+              g_runId,
               MQLInfoInteger(MQL_TESTER) ? "TESTER" : "LIVE",
               eventName, side,
               DoubleToString(price, _Digits), DoubleToString(atr, _Digits),
@@ -1197,9 +1250,13 @@ void DoPartialClose(ulong ticket, double volume)
 
    bool closeOK = trade.PositionClosePartial(ticket, vol);
    if(closeOK && TradeRetcodeOK())
+   {
       GlobalVariableSet(gv, 1);
+      PrintFormat("Partial close confirmed (ticket %I64u, volume %.4f). Breakeven protection was confirmed first.",
+                  ticket, vol);
+   }
    else
-      PrintFormat("Partial close not confirmed (ticket %I64u, volume %.4f): bool=%s retcode=%u (%s)",
+      PrintFormat("Partial close not confirmed (ticket %I64u, volume %.4f): bool=%s retcode=%u (%s). Breakeven stop remains in place; retrying on a later tick.",
                   ticket, vol, closeOK ? "true" : "false", trade.ResultRetcode(), trade.ResultRetcodeDescription());
 }
 
@@ -1247,12 +1304,11 @@ void ManagePositions()
       {
          double newSL = sl;
          bool beDone = (sl >= open);
+         bool triggerReached = (bid - open >= atr * InpBEATR);
+         bool protectedAtBE = beDone;
 
-         if(bid - open >= atr * InpBEATR)
+         if(triggerReached)
          {
-            //--- partial close at the first trigger
-            if(!beDone) DoPartialClose(ticket, volume);
-
             double be = open + lock;
             if(sl < be) newSL = be;
 
@@ -1269,24 +1325,33 @@ void ManagePositions()
          if(newSL > sl + _Point && newSL < bid - minDist)
          {
             bool modifyOK = trade.PositionModify(ticket, newSL, tp);
-            if(!modifyOK || !TradeRetcodeOK())
+            bool modifyConfirmed = modifyOK && TradeRetcodeOK();
+            if(!modifyConfirmed)
                PrintFormat("BUY stop modification not confirmed (ticket %I64u): retcode=%u (%s)",
                            ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
-            if(modifyOK && TradeRetcodeOK() && InpJournal)
-               Journal("STOP_MOVE", "BUY", bid, volume, newSL, tp, 0.0,
-                       beDone ? "Trailing stop moved up behind the recent swing low to lock more profit."
-                              : "Price moved 1 ATR in favor: stop moved to breakeven (entry + small lock).");
+            else
+            {
+               protectedAtBE = (newSL >= open);
+               if(InpJournal)
+                  Journal("STOP_MOVE", "BUY", bid, volume, newSL, tp, 0.0,
+                          beDone ? "Trailing stop moved up behind the recent swing low to lock more profit."
+                                 : "Price moved 1 ATR in favor: stop moved to breakeven (entry + small lock).");
+            }
          }
+
+         //--- only reduce exposure after a breakeven-or-better stop is confirmed
+         if(triggerReached && protectedAtBE)
+            DoPartialClose(ticket, volume);
       }
       else if(type == POSITION_TYPE_SELL)
       {
          double newSL = sl;
          bool beDone = (sl > 0 && sl <= open);
+         bool triggerReached = (open - ask >= atr * InpBEATR);
+         bool protectedAtBE = beDone;
 
-         if(open - ask >= atr * InpBEATR)
+         if(triggerReached)
          {
-            if(!beDone) DoPartialClose(ticket, volume);
-
             double be = open - lock;
             if(sl == 0 || sl > be) newSL = be;
 
@@ -1302,14 +1367,23 @@ void ManagePositions()
          if(newSL > 0 && (sl == 0 || newSL < sl - _Point) && newSL > ask + minDist)
          {
             bool modifyOK = trade.PositionModify(ticket, newSL, tp);
-            if(!modifyOK || !TradeRetcodeOK())
+            bool modifyConfirmed = modifyOK && TradeRetcodeOK();
+            if(!modifyConfirmed)
                PrintFormat("SELL stop modification not confirmed (ticket %I64u): retcode=%u (%s)",
                            ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
-            if(modifyOK && TradeRetcodeOK() && InpJournal)
-               Journal("STOP_MOVE", "SELL", ask, volume, newSL, tp, 0.0,
-                       beDone ? "Trailing stop moved down behind the recent swing high to lock more profit."
-                              : "Price moved 1 ATR in favor: stop moved to breakeven (entry - small lock).");
+            else
+            {
+               protectedAtBE = (newSL <= open);
+               if(InpJournal)
+                  Journal("STOP_MOVE", "SELL", ask, volume, newSL, tp, 0.0,
+                          beDone ? "Trailing stop moved down behind the recent swing high to lock more profit."
+                                 : "Price moved 1 ATR in favor: stop moved to breakeven (entry - small lock).");
+            }
          }
+
+         //--- only reduce exposure after a breakeven-or-better stop is confirmed
+         if(triggerReached && protectedAtBE)
+            DoPartialClose(ticket, volume);
       }
    }
 }
