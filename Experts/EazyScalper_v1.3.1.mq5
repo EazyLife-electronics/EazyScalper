@@ -130,6 +130,7 @@ datetime lastBarTime = 0;
 string g_runId = "";
 string g_journalFile = "";
 string g_diagnosticFile = "";
+string g_partialKeyPrefix = "EZS_P_";
 
 //--- news cache
 datetime newsLastCheck   = 0;
@@ -918,6 +919,11 @@ string BuildRunId()
 void InitRunLogs()
 {
    g_runId = BuildRunId();
+   // Tester tickets may repeat between separate backtests; isolate tester state.
+   // Live keys remain stable across EA restarts so partial-close idempotency is preserved.
+   g_partialKeyPrefix = MQLInfoInteger(MQL_TESTER)
+                        ? "EZS_PT_" + IntegerToString((long)TimeLocal()) + "_" + IntegerToString((int)GetTickCount()) + "_"
+                        : "EZS_P_";
    g_journalFile = "EazyScalper_Journal_" + _Symbol + "_" + g_runId + ".csv";
    g_diagnosticFile = "EazyScalper_Diagnostics_" + _Symbol + "_" + g_runId + ".csv";
 
@@ -1231,7 +1237,7 @@ void DoPartialClose(ulong ticket, double volume)
 {
    if(!InpUsePartial) return;
 
-   string gv = "EZS_P_" + IntegerToString((long)ticket);
+   string gv = g_partialKeyPrefix + IntegerToString((long)ticket);
    if(GlobalVariableCheck(gv)) return;                 // already done for this trade
 
    double step   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
